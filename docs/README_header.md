@@ -23,14 +23,14 @@ GitHub identifies a repository in the `sub` claim with its name and immutable ID
 repo:<organization>@<owner_id>/<repository>@<repository_id>
 ```
 
-Because the repository name is part of `sub`, a rename changes the alias name when `user_claim = "sub"`. GitHub tokens also carry a separate `repository_id` claim, which does not change on rename. Vault only evaluates claims actually present in the JWT and cannot extract the repository ID from the middle of `sub`.
+Because the organization and the repository name are part of `sub`, the alias name differs between the two organizations and changes when a repository is renamed (with `user_claim = "sub"`). The role authorization (`bound_claims`) relies on the separate, immutable `repository_id` claim, so a renamed repository can still log in. Vault only evaluates claims actually present in the JWT and cannot extract the repository ID from the middle of `sub`.
 
 ## Features
 
 * **Two GitHub organizations**: One repository per organization, created and renamed with Terraform. Organizations and repository names are variables.
 * **GitHub Actions OIDC**: A `workflow_dispatch` workflow in each repository requests an ID token and logs in to Vault, printing only the decoded claims and non-secret login results.
-* **Two Vault JWT auth mounts**: One using `user_claim = "sub"` and one using `user_claim = "repository_id"`.
-* **Multiple roles per repository**: Two roles on the same mount with identical `bound_claims` and `user_claim` to prove they share one alias and entity.
+* **Two Vault JWT auth mounts**: `primary` and `secondary`, one per organization, both using `user_claim = "sub"`. The organization is the only difference between them.
+* **Multiple roles per mount**: Two roles on the same mount with identical `bound_claims` and `user_claim` (only the token TTL differs) to prove they share one alias and entity.
 * **Claim mappings**: Repository name and ID exposed as alias/token metadata for observability only.
 * **HashiCorp Terraform**: Both GitHub and Vault configuration managed as code through HCP Terraform.
 
@@ -40,9 +40,8 @@ Because the repository name is part of `sub`, a rename changes the alias name wh
 |---|---|---|---|
 | Same JWT, same role, same mount | Same | Same | Same entity |
 | Same JWT, two roles, same mount | Same | Same | Same entity |
-| Same JWT, same role, two mounts | Same | Different | Different entities |
-| Repository renamed, `user_claim = "sub"` | Changed subject | Same | New alias, new entity |
-| Repository renamed, `user_claim = "repository_id"` | Unchanged | Same | Same entity |
+| Same repository name in the two organizations (`primary` and `secondary` mounts) | Different (organization differs in `sub`) | Different | Different entities |
+| Repository renamed | Changed subject | Same | New alias, new entity |
 | Repository renamed, role bound to the old exact `sub` (optional, manual) | Changed subject | Same | Authentication denied |
 
 The decisive check is whether the alias `name` and `mount_accessor` remain unchanged, not the generated entity display name.
@@ -61,27 +60,24 @@ The decisive check is whether the alias `name` and `mount_accessor` remain uncha
    jq '{id: .data.id, name: .data.name, aliases: .data.aliases}'
    ```
 
-3. **Same mount, two roles**: show that both roles of a repository return the same `entity_id`.
-4. **Two mounts**: show that the same repository returns a different `entity_id` on each mount, because the mount accessors differ (see the `mount_accessor` outputs).
-5. **Two organizations**: show that identical repository names in different organizations still produce distinct aliases and entities (different `sub` and `repository_id`).
+3. **Same mount, two roles**: show that both roles of a mount (`default` and `short-ttl`) return the same `entity_id`.
+4. **Two organizations**: show that identical repository names in different organizations still produce distinct aliases and entities, because the `sub` differs and each organization uses its own mount (see the mount accessors in the `jwt_auth_mounts` output).
 
 ### Part 2: Rename the repositories
 
 1. Change the repository name variable of one or both repositories and apply the run in HCP Terraform. The repository ID is unchanged.
-2. Run the workflows again and compare:
-   * **`sub` mount**: the alias name changed, so Vault creates a new alias and a new entity. The old entity does not follow the rename.
-   * **`repository_id` mount**: the alias name is unchanged, so the same entity is returned. The mapped repository name metadata shows the new name.
+2. Run the workflows again. The login still succeeds (the roles are bound to `repository_id`), but the alias name (`sub`) changed on the same mount: Vault creates a new alias and a new entity. The old entity does not follow the rename. The mapped metadata shows the new repository name.
 3. *(Optional)* Show that a role bound to the old exact `sub` rejects the renamed repository's token.
 
-### Part 3: Keep a stable identity on the `sub` mount (optional)
+### Part 3: Keep the old identity after a rename (optional)
 
-If the old identity must be kept after a rename with `user_claim = "sub"`, merge the new entity into the old one:
+If the old identity must be kept after a rename, merge the new entity into the old one:
 
 ```bash
 vault write identity/entity/merge from_entity_ids=<NEW_ENTITY_ID> to_entity_id=<OLD_ENTITY_ID>
 ```
 
-The preferred design remains using a stable claim such as `repository_id` as `user_claim`.
+To make the identity survive renames without a manual merge, `user_claim` would have to be a claim that does not change on rename (for example `repository_id`). This demo keeps `sub` on both mounts on purpose.
 
 ## Permissions
 

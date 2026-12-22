@@ -1,28 +1,25 @@
 locals {
   github_oidc_issuer = "https://token.actions.githubusercontent.com"
 
-  # One JWT auth mount per identity-alias strategy.
+  # Claim used as the identity alias name on every mount.
   # The alias key is: user_claim value + mount accessor.
+  user_claim = "sub"
+
+  # One JWT auth mount per GitHub organization. The only difference between the two mounts
+  # is the organization: the key (primary / secondary) matches the variable suffix holding
+  # the immutable repository ID of that organization's repository.
   jwt_mounts = {
-    sub = {
-      path        = "jwt-sub"
-      user_claim  = "sub"
-      description = "GitHub JWT auth - alias name is the sub claim (changes when the repository is renamed)"
+    primary = {
+      path          = "jwt-primary"
+      repository_id = var.github_repository_id_primary
     }
-    repository_id = {
-      path        = "jwt-repository-id"
-      user_claim  = "repository_id"
-      description = "GitHub JWT auth - alias name is the repository_id claim (stable across repository renames)"
+    secondary = {
+      path          = "jwt-secondary"
+      repository_id = var.github_repository_id_secondary
     }
   }
 
-  # Immutable repository IDs, used for authorization (bound_claims) on every mount.
-  repositories = {
-    primary   = var.github_repository_id_primary
-    secondary = var.github_repository_id_secondary
-  }
-
-  # Roles of a same repository only differ by token TTL (seconds), never by privileges.
+  # Roles of a same mount only differ by token TTL (seconds), never by privileges.
   role_variants = {
     default   = 3600
     short-ttl = 300
@@ -31,15 +28,13 @@ locals {
   jwt_roles = {
     for role in flatten([
       for mount_key, mount in local.jwt_mounts : [
-        for repository_key, repository_id in local.repositories : [
-          for variant_key, token_ttl in local.role_variants : {
-            key           = "${mount_key}_${repository_key}_${variant_key}"
-            mount_key     = mount_key
-            name          = "${repository_key}-${variant_key}"
-            repository_id = repository_id
-            token_ttl     = token_ttl
-          }
-        ]
+        for variant_key, token_ttl in local.role_variants : {
+          key           = "${mount_key}_${variant_key}"
+          mount_key     = mount_key
+          name          = variant_key
+          repository_id = mount.repository_id
+          token_ttl     = token_ttl
+        }
       ]
     ]) : role.key => role
   }
@@ -50,14 +45,14 @@ resource "vault_namespace" "demo" {
   path = var.vault_namespace_demo
 }
 
-# JWT auth mounts trusting the GitHub Actions OIDC issuer
+# JWT auth mounts (one per organization) trusting the GitHub Actions OIDC issuer
 resource "vault_jwt_auth_backend" "github" {
   for_each = local.jwt_mounts
 
   namespace          = vault_namespace.demo.path_fq
   path               = each.value.path
   type               = "jwt"
-  description        = each.value.description
+  description        = "GitHub JWT auth - ${each.key} organization"
   oidc_discovery_url = local.github_oidc_issuer
   bound_issuer       = local.github_oidc_issuer
 }
@@ -74,7 +69,7 @@ resource "vault_jwt_auth_backend_role" "github" {
   role_name       = each.value.name
   role_type       = "jwt"
   bound_audiences = [var.jwt_audience]
-  user_claim      = local.jwt_mounts[each.value.mount_key].user_claim
+  user_claim      = local.user_claim
   token_ttl       = each.value.token_ttl
 
   bound_claims = {

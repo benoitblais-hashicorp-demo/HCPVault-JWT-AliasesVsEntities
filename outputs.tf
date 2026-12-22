@@ -1,16 +1,16 @@
 output "jwt_auth_mounts" {
-  description = "JWT auth mounts with their path, accessor and user_claim. The accessor is part of the identity alias key."
+  description = "JWT auth mounts (one per organization) with their path, accessor and user_claim. The accessor is part of the identity alias key."
   value = {
     for key, mount in vault_jwt_auth_backend.github : key => {
       path       = mount.path
       accessor   = mount.accessor
-      user_claim = local.jwt_mounts[key].user_claim
+      user_claim = local.user_claim
     }
   }
 }
 
 output "jwt_roles" {
-  description = "JWT roles created on each mount, keyed by '<mount>_<repository>_<variant>'."
+  description = "JWT roles created on each mount, keyed by '<mount>_<variant>'."
   value = {
     for key, role in vault_jwt_auth_backend_role.github : key => {
       mount     = role.backend

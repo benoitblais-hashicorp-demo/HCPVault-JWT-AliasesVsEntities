@@ -13,9 +13,8 @@ The demo must make the following behaviors observable:
 |---|---|---|---|
 | Same JWT, same role, same mount | Same | Same | Same entity |
 | Same JWT, two roles, same mount | Same | Same | Same entity |
-| Same JWT, same role, two mounts | Same | Different | Different entities |
-| Repository renamed, `user_claim = "sub"` | Changed subject | Same | New alias, new entity |
-| Repository renamed, `user_claim = "repository_id"` | Unchanged | Same | Same entity |
+| Same repository name in the two organizations (`primary` and `secondary` mounts) | Different (organization differs in `sub`) | Different | Different entities |
+| Repository renamed | Changed subject | Same | New alias, new entity |
 | Repository renamed, role bound to the old exact `sub` (optional, manual) | Changed subject | Same | Authentication denied |
 
 ### Key concepts the code and documentation must stay faithful to
@@ -24,8 +23,8 @@ The demo must make the following behaviors observable:
 - `bound_claims` control **authorization** (may this JWT use this role). They are not the identity-alias key.
 - `user_claim` supplies the alias name. `mount_accessor` separates aliases created by different JWT auth mounts.
 - Two roles on the same mount with the same `user_claim` resolve to the same alias and entity. Two mounts always produce different aliases and entities, even for the same JWT.
-- The GitHub `sub` claim embeds the repository name (for example `repo:<org>@<owner_id>/<repository>@<repository_id>`), so a rename changes the alias name when `user_claim = "sub"`.
-- GitHub tokens also emit a separate `repository_id` claim that does not change on rename. Using it as `user_claim` keeps the entity stable.
+- The GitHub `sub` claim embeds the organization and the repository name (for example `repo:<org>@<owner_id>/<repository>@<repository_id>`), so a rename changes the alias name when `user_claim = "sub"`.
+- Both mounts use `user_claim = "sub"`; the only difference between them is the organization. A claim that does not change on rename (for example `repository_id`) would keep the entity stable, but it is deliberately not used in this demo.
 - Vault can only use claims actually present in the JWT. It cannot extract the repository ID from the middle of `sub`.
 - Mapped claims such as the repository name are **metadata** for observability, never the identity key.
 - Never assume the exact claim names or `sub` format: the workflow must print the decoded (non-secret) JWT payload so the real claims are visible during the demo.
@@ -47,15 +46,13 @@ The demo must make the following behaviors observable:
 
 - The `vault` providers carry no credentials: the HCP Terraform workspace uses dynamic provider credentials through the `TFC_VAULT_ADDR`, `TFC_VAULT_AUTH_PATH`, `TFC_VAULT_NAMESPACE`, `TFC_VAULT_PROVIDER_AUTH` and `TFC_VAULT_RUN_ROLE` environment variables. Do not add `address`, `token` or Vault connection variables to `providers.tf`.
 - A single `vault` provider is used (no aliased Vault provider). A dedicated Vault namespace (`vault_namespace.demo`) is created under the parent namespace set by `TFC_VAULT_NAMESPACE`. Every other Vault resource lives in it by setting `namespace = vault_namespace.demo.path_fq` on the resource.
-- Two JWT auth mounts trusting `https://token.actions.githubusercontent.com` (`oidc_discovery_url` and `bound_issuer`):
-  - a mount whose roles use `user_claim = "sub"` (identity follows the repository name);
-  - a mount whose roles use `user_claim = "repository_id"` (identity is stable across renames).
-- Roles on each mount, for each repository:
-  - a default role;
-  - a second role with the same `bound_claims` and `user_claim` but a different `token_ttl`, to prove that roles on the same mount share one alias and entity.
-- Roles are bound with `bound_audiences` and `bound_claims` on `repository_id` (`github_repository_id_primary` / `github_repository_id_secondary` variables; once the GitHub resources exist, use the `repo_id` attribute of `github_repository` instead), so authorization keeps working after a rename while only the identity key differs.
-- Use `claim_mappings` to expose `repository` and `repository_id` as metadata.
-- Roles must not grant privileged policies. A caller can choose any role whose `bound_claims` match its token, so both roles per repository grant the same minimal permissions and differ only in token properties such as TTL.
+- Two JWT auth mounts trusting `https://token.actions.githubusercontent.com` (`oidc_discovery_url` and `bound_issuer`), one per organization, keyed `primary` and `secondary` to match the `github_repository_id_primary` / `github_repository_id_secondary` variables. Both use `user_claim = "sub"`; the organization is the only difference between them.
+- Roles on each mount:
+  - a `default` role;
+  - a `short-ttl` role with the same `bound_claims` and `user_claim` but a different `token_ttl`, to prove that roles on the same mount share one alias and entity.
+- Roles are bound with `bound_audiences` and `bound_claims` on the immutable `repository_id` of the mount's organization repository (`github_repository_id_*` variables; once the GitHub resources exist, use the `repo_id` attribute of `github_repository` instead), so authorization keeps working after a rename while the alias name (`sub`) changes.
+- Use `claim_mappings` to expose `repository`, `repository_id` and `sub` as metadata.
+- Roles must not grant privileged policies. A caller can choose any role whose `bound_claims` match its token, so both roles of a mount grant the same minimal permissions and differ only in token properties such as TTL.
 - Expose the mount accessors as outputs: they are needed to explain and verify aliases.
 - Verification and the optional alias/entity merge after a rename are done manually with the Vault CLI and are documented in `docs/README_header.md`. They are not managed by Terraform.
 
