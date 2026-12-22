@@ -30,11 +30,28 @@ repo:<organization>@<owner_id>/<repository>@<repository_id>
 Because the organization and the repository name are part of `sub`, the alias name differs between the two organizations and changes when a repository is renamed (with `user_claim = "sub"`).
 The role authorization (`bound_claims`) relies on the separate, immutable `repository_id` claim, so a renamed repository can still log in. Vault only evaluates claims actually present in the JWT and cannot extract the repository ID from the middle of `sub`.
 
+### Client count (licensing) impact
+
+Vault usage and licensing count clients by identity: each distinct entity that authenticates during a billing period counts as one client.
+With `user_claim = "sub"`, a repository rename changes the alias name, so Vault creates a new entity for the same repository and the client count grows.
+At the opposite end, a `user_claim` value shared by several repositories merges them into a single entity and under-counts clients.
+
+### Shared mount with `user_claim = "repository"`
+
+A third mount (`shared`) is used by both organizations at the same time, with one role per organization.
+The roles use different `bound_claims` (`repository_owner` and `repository_id`) to decide which repository may use which role, and the same `user_claim = "repository"`.
+`bound_claims` only authorize the login: they do not become part of the alias name, and role names do not create separate entities.
+
+The alias name is therefore the value of the `repository` claim. GitHub documents this claim as `<owner>/<repository>`, so it already contains the organization and the two repositories get different aliases.
+Both repositories would collapse into one alias and one entity (sharing identity-based policies) only if the claim contained the repository name alone, for example `platform` for both `org-a/platform` and `org-b/platform`.
+Log in through the shared mount and compare the printed alias names to see what your tokens really produce.
+
 ## Features
 
 * **Two GitHub organizations**: One repository per organization, created and renamed with Terraform. Organizations and repository names are variables.
 * **GitHub Actions OIDC**: A `workflow_dispatch` workflow in each repository requests an ID token and logs in to Vault, printing only the decoded claims and non-secret login results.
 * **Two Vault JWT auth mounts**: `primary` and `secondary`, one per organization, both using `user_claim = "sub"`. The organization is the only difference between them.
+* **One shared Vault JWT auth mount**: `shared`, used by both organizations with `user_claim = "repository"` and one role per organization with different `bound_claims`.
 * **Multiple roles per mount**: Two roles on the same mount with identical `bound_claims` and `user_claim` (only the token TTL differs) to prove they share one alias and entity.
 * **Claim mappings**: Repository name and ID exposed as alias/token metadata for observability only.
 * **HashiCorp Terraform**: Both GitHub and Vault configuration managed as code through HCP Terraform.
@@ -46,7 +63,9 @@ The role authorization (`bound_claims`) relies on the separate, immutable `repos
 | Same JWT, same role, same mount | Same | Same | Same entity |
 | Same JWT, two roles, same mount | Same | Same | Same entity |
 | Same repository name in the two organizations (`primary` and `secondary` mounts) | Different (organization differs in `sub`) | Different | Different entities |
+| Both organizations on the `shared` mount (`user_claim = "repository"`, different `bound_claims` per role) | `<owner>/<repository>` per organization (identical only if the claim held the repository name alone) | Same | Different entities with GitHub's owner-qualified claim, one shared entity if the alias names were identical |
 | Repository renamed | Changed subject | Same | New alias, new entity |
+| Repository renamed on the `shared` mount | Changed `repository` claim | Same | New alias, new entity |
 | Repository renamed, role bound to the old exact `sub` (optional, manual) | Changed subject | Same | Authentication denied |
 
 The decisive check is whether the alias `name` and `mount_accessor` remain unchanged, not the generated entity display name.
@@ -67,12 +86,15 @@ The decisive check is whether the alias `name` and `mount_accessor` remain uncha
 
 3. **Same mount, two roles**: show that both roles of a mount (`default` and `short-ttl`) return the same `entity_id`.
 4. **Two organizations**: show that identical repository names in different organizations still produce distinct aliases and entities, because the `sub` differs and each organization uses its own mount (see the mount accessors in the `jwt_auth_mounts` output).
+5. **Shared mount**: log in from both repositories through the `shared` mount (roles `primary` and `secondary`) and compare the alias names and `entity_id` values. Check whether the two logins resolve to the same entity.
+6. **Client count**: count the distinct entities created so far (`vault list identity/entity/id`): each one is a client.
 
 ### Part 2: Rename the repositories
 
 1. Change the repository name variable of one or both repositories and apply the run in HCP Terraform. The repository ID is unchanged.
-2. Run the workflows again. The login still succeeds (the roles are bound to `repository_id`), but the alias name (`sub`) changed on the same mount: Vault creates a new alias and a new entity. The old entity does not follow the rename. The mapped metadata shows the new repository name.
-3. *(Optional)* Show that a role bound to the old exact `sub` rejects the renamed repository's token.
+2. Run the workflows again. The login still succeeds (the roles are bound to `repository_id`), but the alias name (`sub`, or `repository` on the `shared` mount) changed on the same mount: Vault creates a new alias and a new entity. The old entity does not follow the rename. The mapped metadata shows the new repository name.
+3. Count the entities again: every renamed repository added one entity, so the client count increased.
+4. *(Optional)* Show that a role bound to the old exact `sub` rejects the renamed repository's token.
 
 ### Part 3: Keep the old identity after a rename (optional)
 
@@ -82,7 +104,7 @@ If the old identity must be kept after a rename, merge the new entity into the o
 vault write identity/entity/merge from_entity_ids=<NEW_ENTITY_ID> to_entity_id=<OLD_ENTITY_ID>
 ```
 
-To make the identity survive renames without a manual merge, `user_claim` would have to be a claim that does not change on rename (for example `repository_id`). This demo keeps `sub` on both mounts on purpose.
+To make the identity survive renames without a manual merge, `user_claim` would have to be a claim that does not change on rename (for example `repository_id`). This demo uses `sub` and `repository` on purpose.
 
 ## Permissions
 
@@ -137,6 +159,18 @@ No modules.
 
 The following input variables are required:
 
+### <a name="input_github_organization_primary"></a> [github\_organization\_primary](#input\_github\_organization\_primary)
+
+Description: (Required) Name of the primary GitHub organization (the `repository_owner` claim). It is enforced through the `bound_claims` of the shared JWT role.
+
+Type: `string`
+
+### <a name="input_github_organization_secondary"></a> [github\_organization\_secondary](#input\_github\_organization\_secondary)
+
+Description: (Required) Name of the secondary GitHub organization (the `repository_owner` claim). It is enforced through the `bound_claims` of the shared JWT role.
+
+Type: `string`
+
 ### <a name="input_github_repository_id_primary"></a> [github\_repository\_id\_primary](#input\_github\_repository\_id\_primary)
 
 Description: (Required) Immutable numeric ID of the GitHub repository in the primary organization (the `repository_id` claim). It does not change when the repository is renamed.
@@ -174,7 +208,9 @@ Default: `"jwt_aliases_vs_entities"`
 The following resources are used by this module:
 
 - [vault_jwt_auth_backend.github](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend) (resource)
+- [vault_jwt_auth_backend.shared](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend) (resource)
 - [vault_jwt_auth_backend_role.github](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend_role) (resource)
+- [vault_jwt_auth_backend_role.shared](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend_role) (resource)
 - [vault_namespace.demo](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/namespace) (resource)
 
 ## Outputs
@@ -183,11 +219,11 @@ The following outputs are exported:
 
 ### <a name="output_jwt_auth_mounts"></a> [jwt\_auth\_mounts](#output\_jwt\_auth\_mounts)
 
-Description: JWT auth mounts (one per organization) with their path, accessor and user\_claim. The accessor is part of the identity alias key.
+Description: JWT auth mounts with their path, accessor and user\_claim. The accessor is part of the identity alias key. The per-organization mounts (primary, secondary) use sub, the shared mount uses repository.
 
 ### <a name="output_jwt_roles"></a> [jwt\_roles](#output\_jwt\_roles)
 
-Description: JWT roles created on each mount, keyed by '<mount>\_<variant>'.
+Description: JWT roles created on each mount. Keys are '<mount>\_<variant>' for the per-organization mounts and 'shared\_<organization>' for the shared mount.
 
 ### <a name="output_vault_namespace_demo"></a> [vault\_namespace\_demo](#output\_vault\_namespace\_demo)
 
@@ -204,6 +240,7 @@ Description: Fully qualified path of the dedicated demo namespace (use it as VAU
 * [JWT/OIDC auth method API](https://developer.hashicorp.com/vault/api-docs/auth/jwt)
 * [Identity secrets engine](https://developer.hashicorp.com/vault/docs/secrets/identity)
 * [Identity concepts (entities and aliases)](https://developer.hashicorp.com/vault/docs/concepts/identity)
+* [Client count](https://developer.hashicorp.com/vault/docs/concepts/client-count)
 * [Vault Provider - `vault_jwt_auth_backend`](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend)
 * [Vault Provider - `vault_jwt_auth_backend_role`](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend\_role)
 
