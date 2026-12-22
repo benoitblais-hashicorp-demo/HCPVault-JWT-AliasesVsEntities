@@ -2,15 +2,30 @@ locals {
   github_oidc_issuer = "https://token.actions.githubusercontent.com"
 
   # One entry per GitHub organization. The key (primary / secondary) matches the suffix of the
-  # variables holding the organization name and the immutable ID of its repository.
+  # variables holding the organization name, the repository name and the immutable repository ID.
+  # bound_claims only authorize the login:
+  # - secure: the immutable repository ID (`repository_id` claim), used on the per-organization
+  #   mounts. The organization ID is redundant and not needed.
+  # - less secure: the repository owner and the owner-qualified repository name
+  #   (`<owner>/<repository>`, the format of the GitHub `repository` claim), used on the shared mount.
   organizations = {
     primary = {
-      name          = var.github_organization_primary
-      repository_id = var.github_repository_id_primary
+      id_bound_claims = {
+        repository_id = var.github_repository_id_primary
+      }
+      name_bound_claims = {
+        repository_owner = var.github_organization_primary
+        repository       = "${var.github_organization_primary}/${var.github_repository_name_primary}"
+      }
     }
     secondary = {
-      name          = var.github_organization_secondary
-      repository_id = var.github_repository_id_secondary
+      id_bound_claims = {
+        repository_id = var.github_repository_id_secondary
+      }
+      name_bound_claims = {
+        repository_owner = var.github_organization_secondary
+        repository       = "${var.github_organization_secondary}/${var.github_repository_name_secondary}"
+      }
     }
   }
 
@@ -43,11 +58,11 @@ locals {
     for role in flatten([
       for mount_key, mount in local.jwt_mounts : [
         for variant_key, token_ttl in local.role_variants : {
-          key           = "${mount_key}_${variant_key}"
-          mount_key     = mount_key
-          name          = variant_key
-          repository_id = local.organizations[mount_key].repository_id
-          token_ttl     = token_ttl
+          key          = "${mount_key}_${variant_key}"
+          mount_key    = mount_key
+          name         = variant_key
+          bound_claims = local.organizations[mount_key].id_bound_claims
+          token_ttl    = token_ttl
         }
       ]
     ]) : role.key => role
@@ -72,7 +87,7 @@ resource "vault_jwt_auth_backend" "github" {
 }
 
 # JWT roles:
-# - bound_claims (repository_id) only authorize the login.
+# - bound_claims (immutable repository ID) only authorize the login.
 # - user_claim (set per mount) defines the identity alias name.
 # - claim_mappings expose the claims as metadata for observability only.
 resource "vault_jwt_auth_backend_role" "github" {
@@ -86,16 +101,15 @@ resource "vault_jwt_auth_backend_role" "github" {
   user_claim      = local.user_claim
   token_ttl       = each.value.token_ttl
 
-  bound_claims = {
-    repository_id = each.value.repository_id
-  }
-
+  bound_claims   = each.value.bound_claims
   claim_mappings = local.claim_mappings
 }
 
-# Third JWT auth mount shared by both organizations (user_claim = repository).
-# Each organization has its own role with different bound_claims, but all roles share the
-# same mount and the same user_claim: the alias name is the value of the `repository` claim.
+# Third JWT auth mount shared by both organizations (user_claim = repository), using the less
+# secure name-based bound_claims. Each organization has its own role with different bound_claims,
+# but all roles share the same mount and the same user_claim: the alias name is the value of the
+# `repository` claim. It shows that Vault creates aliases and entities automatically at the first
+# login regardless of how the role authorizes the JWT.
 resource "vault_jwt_auth_backend" "shared" {
   namespace          = vault_namespace.demo.path_fq
   path               = "jwt-shared"
@@ -115,11 +129,7 @@ resource "vault_jwt_auth_backend_role" "shared" {
   bound_audiences = [var.jwt_audience]
   user_claim      = "repository"
 
-  # Different bound_claims per role: organization and immutable repository ID.
-  bound_claims = {
-    repository_id    = each.value.repository_id
-    repository_owner = each.value.name
-  }
-
+  # Different bound_claims per role: repository owner and repository name.
+  bound_claims   = each.value.name_bound_claims
   claim_mappings = local.claim_mappings
 }
