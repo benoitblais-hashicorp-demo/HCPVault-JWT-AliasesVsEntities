@@ -8,6 +8,7 @@
 * [JWT/OIDC auth method API](https://developer.hashicorp.com/vault/api-docs/auth/jwt)
 * [Identity secrets engine](https://developer.hashicorp.com/vault/docs/secrets/identity)
 * [Identity concepts (entities and aliases)](https://developer.hashicorp.com/vault/docs/concepts/identity)
+* [Client count](https://developer.hashicorp.com/vault/docs/concepts/client-count)
 * [Vault Provider - `vault_jwt_auth_backend`](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend)
 * [Vault Provider - `vault_jwt_auth_backend_role`](https://registry.terraform.io/providers/hashicorp/vault/latest/docs/resources/jwt_auth_backend_role)
 

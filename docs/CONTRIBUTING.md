@@ -1,7 +1,7 @@
 # Contributing
 
 Thank you for your interest in contributing! This repository uses **Terraform** to demonstrate how **HashiCorp Vault** automatically creates identity **aliases** and **entities** when GitHub Actions workflows authenticate through the **JWT auth method**.
-It uses two GitHub organizations, one repository and one JWT auth mount in each, and several roles to show how `user_claim`, `bound_claims` and the mount accessor drive identity correlation, including what happens when a repository is renamed.
+It uses two GitHub organizations, one repository and one JWT auth mount in each, a third JWT auth mount shared by both, and several roles to show how `user_claim`, `bound_claims` and the mount accessor drive identity correlation, including what happens when a repository is renamed.
 Please review these guidelines before contributing.
 
 ## Architecture Paradigm: HCP Terraform Workspaces

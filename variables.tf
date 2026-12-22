@@ -1,3 +1,13 @@
+variable "github_organization_primary" {
+  description = "(Required) Name of the primary GitHub organization (the `repository_owner` claim). It is enforced through the `bound_claims` of the shared JWT role."
+  type        = string
+}
+
+variable "github_organization_secondary" {
+  description = "(Required) Name of the secondary GitHub organization (the `repository_owner` claim). It is enforced through the `bound_claims` of the shared JWT role."
+  type        = string
+}
+
 variable "github_repository_id_primary" {
   description = "(Required) Immutable numeric ID of the GitHub repository in the primary organization (the `repository_id` claim). It does not change when the repository is renamed."
   type        = string

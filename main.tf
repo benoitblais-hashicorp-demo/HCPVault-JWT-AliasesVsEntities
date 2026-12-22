@@ -1,22 +1,36 @@
 locals {
   github_oidc_issuer = "https://token.actions.githubusercontent.com"
 
-  # Claim used as the identity alias name on every mount.
-  # The alias key is: user_claim value + mount accessor.
-  user_claim = "sub"
-
-  # One JWT auth mount per GitHub organization. The only difference between the two mounts
-  # is the organization: the key (primary / secondary) matches the variable suffix holding
-  # the immutable repository ID of that organization's repository.
-  jwt_mounts = {
+  # One entry per GitHub organization. The key (primary / secondary) matches the suffix of the
+  # variables holding the organization name and the immutable ID of its repository.
+  organizations = {
     primary = {
-      path          = "jwt-primary"
+      name          = var.github_organization_primary
       repository_id = var.github_repository_id_primary
     }
     secondary = {
-      path          = "jwt-secondary"
+      name          = var.github_organization_secondary
       repository_id = var.github_repository_id_secondary
     }
+  }
+
+  # Claims exposed as metadata for observability only (never the identity key).
+  claim_mappings = {
+    repository       = "repository"
+    repository_id    = "repository_id"
+    repository_owner = "repository_owner"
+    sub              = "sub"
+  }
+
+  # Claim used as the identity alias name on the per-organization mounts.
+  # The alias key is: user_claim value + mount accessor.
+  user_claim = "sub"
+
+  # One JWT auth mount per GitHub organization (user_claim = sub).
+  # The organization is the only difference between the two mounts.
+  jwt_mounts = {
+    primary   = { path = "jwt-primary" }
+    secondary = { path = "jwt-secondary" }
   }
 
   # Roles of a same mount only differ by token TTL (seconds), never by privileges.
@@ -32,7 +46,7 @@ locals {
           key           = "${mount_key}_${variant_key}"
           mount_key     = mount_key
           name          = variant_key
-          repository_id = mount.repository_id
+          repository_id = local.organizations[mount_key].repository_id
           token_ttl     = token_ttl
         }
       ]
@@ -76,9 +90,36 @@ resource "vault_jwt_auth_backend_role" "github" {
     repository_id = each.value.repository_id
   }
 
-  claim_mappings = {
-    repository    = "repository"
-    repository_id = "repository_id"
-    sub           = "sub"
+  claim_mappings = local.claim_mappings
+}
+
+# Third JWT auth mount shared by both organizations (user_claim = repository).
+# Each organization has its own role with different bound_claims, but all roles share the
+# same mount and the same user_claim: the alias name is the value of the `repository` claim.
+resource "vault_jwt_auth_backend" "shared" {
+  namespace          = vault_namespace.demo.path_fq
+  path               = "jwt-shared"
+  type               = "jwt"
+  description        = "GitHub JWT auth - shared by both organizations, user_claim is repository"
+  oidc_discovery_url = local.github_oidc_issuer
+  bound_issuer       = local.github_oidc_issuer
+}
+
+resource "vault_jwt_auth_backend_role" "shared" {
+  for_each = local.organizations
+
+  namespace       = vault_namespace.demo.path_fq
+  backend         = vault_jwt_auth_backend.shared.path
+  role_name       = each.key
+  role_type       = "jwt"
+  bound_audiences = [var.jwt_audience]
+  user_claim      = "repository"
+
+  # Different bound_claims per role: organization and immutable repository ID.
+  bound_claims = {
+    repository_id    = each.value.repository_id
+    repository_owner = each.value.name
   }
+
+  claim_mappings = local.claim_mappings
 }
