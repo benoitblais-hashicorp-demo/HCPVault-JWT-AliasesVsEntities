@@ -27,7 +27,8 @@ GitHub identifies a repository in the `sub` claim with its name and immutable ID
 repo:<organization>@<owner_id>/<repository>@<repository_id>
 ```
 
-Because the organization and the repository name are part of `sub`, the alias name differs between the two organizations and changes when a repository is renamed (with `user_claim = "sub"`). The role authorization (`bound_claims`) relies on the separate, immutable `repository_id` claim, so a renamed repository can still log in. Vault only evaluates claims actually present in the JWT and cannot extract the repository ID from the middle of `sub`.
+Because the organization and the repository name are part of `sub`, the alias name differs between the two organizations and changes when a repository is renamed (with `user_claim = "sub"`).
+The role authorization (`bound_claims`) relies on the separate, immutable `repository_id` claim, so a renamed repository can still log in. Vault only evaluates claims actually present in the JWT and cannot extract the repository ID from the middle of `sub`.
 
 ## Features
 
@@ -41,7 +42,7 @@ Because the organization and the repository name are part of `sub`, the alias na
 ## Test matrix
 
 | Test | Alias name | Mount accessor | Expected result |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Same JWT, same role, same mount | Same | Same | Same entity |
 | Same JWT, two roles, same mount | Same | Same | Same entity |
 | Same repository name in the two organizations (`primary` and `secondary` mounts) | Different (organization differs in `sub`) | Different | Different entities |
@@ -91,7 +92,8 @@ To make the identity survive renames without a manual merge, `user_claim` would 
 
 ### Vault Provider Permissions
 
-**Required Vault Permissions**: The policy attached to the HCP Terraform run role (`TFC_VAULT_RUN_ROLE`) must allow creating child tokens (`auth/token/create`), creating the demo namespace (`sys/namespaces/*`) and managing JWT auth methods, roles and policies inside that namespace (`<namespace>/sys/auth/*`, `<namespace>/auth/*`). For the manual verification steps, the operator also needs to read and merge identity entities (`identity/entity/*`, `identity/entity-alias/*`) in the demo namespace.
+**Required Vault Permissions**: The policy attached to the HCP Terraform run role (`TFC_VAULT_RUN_ROLE`) must allow creating child tokens (`auth/token/create`), creating the demo namespace (`sys/namespaces/*`) and managing JWT auth methods, roles and policies inside that namespace (`<namespace>/sys/auth/*`, `<namespace>/auth/*`).
+For the manual verification steps, the operator also needs to read and merge identity entities (`identity/entity/*`, `identity/entity-alias/*`) in the demo namespace.
 
 ## Authentications
 
@@ -108,7 +110,7 @@ To make the identity survive renames without a manual merge, `user_claim` would 
 The `vault` provider blocks contain no credentials. The workspace uses HCP Terraform dynamic provider credentials (JWT/OIDC authentication of the workspace run to Vault), configured with these workspace environment variables:
 
 | Variable | Purpose |
-|---|---|
+| --- | --- |
 | `TFC_VAULT_PROVIDER_AUTH` | Enables dynamic provider credentials for Vault (`true`). |
 | `TFC_VAULT_ADDR` | Address of the Vault cluster. |
 | `TFC_VAULT_NAMESPACE` | Parent namespace in which the dedicated demo namespace is created (`admin` on HCP Vault). |
@@ -192,6 +194,8 @@ Description: JWT roles created on each mount, keyed by '<mount>\_<variant>'.
 Description: Fully qualified path of the dedicated demo namespace (use it as VAULT\_NAMESPACE for the CLI).
 
 <!-- markdownlint-enable -->
+<!-- markdownlint-disable first-line-h1 -->
+
 ## External Documentation
 
 ### HashiCorp Vault
