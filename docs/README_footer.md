@@ -1,3 +1,5 @@
+<!-- markdownlint-disable first-line-h1 -->
+
 ## External Documentation
 
 ### HashiCorp Vault

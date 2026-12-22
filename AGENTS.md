@@ -10,7 +10,7 @@ It uses two GitHub organizations (supplied through variables), each with one rep
 The demo must make the following behaviors observable:
 
 | Test | Alias name | Mount accessor | Expected result |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Same JWT, same role, same mount | Same | Same | Same entity |
 | Same JWT, two roles, same mount | Same | Same | Same entity |
 | Same repository name in the two organizations (`primary` and `secondary` mounts) | Different (organization differs in `sub`) | Different | Different entities |
